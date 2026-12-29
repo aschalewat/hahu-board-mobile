@@ -42,7 +42,7 @@ enum class Difficulty(
     NORMAL("Normal", 0.65, 2.7, 1.5, 5),
     FAST("Fast", 0.95, 2.1, 1.1, 4);
 
-    fun config(): GameConfig = GameConfig(10, 12, pileLimit, fallSpeed, spawnInterval, minSpawnInterval)
+    fun config(): GameConfig = GameConfig(7, 10, pileLimit, fallSpeed, spawnInterval, minSpawnInterval)
 }
 
 /** Which letters the game may drop; lets beginners start with the first order only. */
