@@ -161,6 +161,6 @@ class GameEngineTest {
 
     @Test
     fun `difficulty presets are valid configs`() {
-        Difficulty.entries.forEach { assertEquals(10, it.config().columns) }
+        Difficulty.entries.forEach { assertEquals(7, it.config().columns) }
     }
 }

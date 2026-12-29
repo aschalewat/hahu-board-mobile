@@ -34,8 +34,8 @@ enum class AnswerMode { CHOICES, TYPING }
 
 data class GameUiState(
     val phase: GameEngine.Phase = GameEngine.Phase.READY,
-    val columns: Int = 10,
-    val rows: Int = 12,
+    val columns: Int = 7,
+    val rows: Int = 10,
     val pileLimit: Int = 5,
     val score: Int = 0,
     val level: Int = 1,

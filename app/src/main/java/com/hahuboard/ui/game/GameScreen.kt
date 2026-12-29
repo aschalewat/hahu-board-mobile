@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -75,8 +76,9 @@ import com.hahuboard.ui.theme.HahuColors
  * (multiple choice) or types the sound of any falling letter. Correct answers score and clear the
  * letter; missed letters pile up, and the game ends when a pile reaches the red line.
  *
- * The field is drawn at a fixed 10:12 shape and scaled to fit whatever space is left, so it is
- * fully visible on any screen: above the answer panel in portrait, beside it in landscape.
+ * The field takes all the space left after the compact stats and answer panels (aspect ratio
+ * clamped so cells stay near-square), so falling letters are as large as possible on any screen:
+ * above the answer panel in portrait, beside it in landscape.
  */
 @Composable
 fun GameScreen() {
@@ -102,7 +104,7 @@ fun GameScreen() {
         onDispose { view.keepScreenOn = false }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
         val landscape = maxWidth > maxHeight
         val sidePanelWidth = if (maxWidth < 800.dp) 300.dp else 340.dp
         if (landscape) {
@@ -113,15 +115,16 @@ fun GameScreen() {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Stats(state, compact = false)
-                    ControlPanel(state, vm)
+                    ControlPanel(state, vm, compact = false)
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Stats(state, compact = true)
+                // The field gets every spare pixel; the controls only take what they need.
                 Box(Modifier.weight(1f).fillMaxWidth()) { FittedField(state, vm) }
-                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
-                    ControlPanel(state, vm)
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    ControlPanel(state, vm, compact = true)
                 }
             }
         }
@@ -133,9 +136,20 @@ fun GameScreen() {
 @Composable
 private fun FittedField(state: GameUiState, vm: GameViewModel) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val ratio = state.columns.toFloat() / state.rows
-        val width: Dp = minOf(maxWidth, maxHeight * ratio)
-        Box(Modifier.size(width, width / ratio), contentAlignment = Alignment.Center) {
+        // The field takes all the space it is given so the letters are as large as possible. Cells
+        // may stretch a little, but the width:height ratio is clamped so they stay close to square.
+        val nominal = state.columns.toFloat() / state.rows
+        val minRatio = nominal * 0.8f
+        val maxRatio = nominal * 1.25f
+        val available = maxWidth / maxHeight
+        val width: Dp
+        val height: Dp
+        when {
+            available > maxRatio -> { height = maxHeight; width = maxHeight * maxRatio }
+            available < minRatio -> { width = maxWidth; height = maxWidth / minRatio }
+            else -> { width = maxWidth; height = maxHeight }
+        }
+        Box(Modifier.size(width, height), contentAlignment = Alignment.Center) {
             GameField(state)
             FieldOverlay(state, vm)
         }
@@ -151,14 +165,16 @@ private fun GameField(state: GameUiState) {
         "Game field. ${state.falling.size} letters falling, tallest pile ${state.highestPile} of ${state.pileLimit}."
     }
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = description }) {
-        val cell = size.width / state.columns
+        val cw = size.width / state.columns
+        val ch = size.height / state.rows
+        val cell = minOf(cw, ch)
         drawRoundRect(surface, size = size, cornerRadius = CornerRadius(cell * 0.3f))
         // Faint column guides.
         for (c in 1 until state.columns) {
-            drawLine(outline.copy(alpha = 0.35f), Offset(c * cell, 0f), Offset(c * cell, size.height), strokeWidth = 1f)
+            drawLine(outline.copy(alpha = 0.35f), Offset(c * cw, 0f), Offset(c * cw, size.height), strokeWidth = 1f)
         }
         // Danger zone: the game ends when a pile reaches the red line.
-        val lineY = (state.rows - state.pileLimit) * cell
+        val lineY = (state.rows - state.pileLimit) * ch
         drawRect(HahuColors.Red.copy(alpha = 0.08f), Offset(0f, lineY), Size(size.width, size.height - lineY))
         drawLine(
             HahuColors.Red, Offset(0f, lineY), Offset(size.width, lineY), strokeWidth = cell * 0.05f,
@@ -167,18 +183,18 @@ private fun GameField(state: GameUiState) {
         // Fallen letters stack from the bottom.
         state.pile.forEachIndexed { column, letters ->
             letters.forEachIndexed { index, letter ->
-                drawLetter(measurer, letter.glyph, letter.order, column * cell, (state.rows - 1 - index) * cell, cell, dim = true, target = false)
+                drawLetter(measurer, letter.glyph, letter.order, column * cw, (state.rows - 1 - index) * ch, cw, ch, dim = true, target = false)
             }
         }
         // Falling letters; the lowest one is the one multiple choice refers to.
         state.falling.forEach { letter ->
-            drawLetter(measurer, letter.glyph, letter.order, letter.column * cell, letter.y * cell, cell, dim = false, target = letter.id == state.targetId)
+            drawLetter(measurer, letter.glyph, letter.order, letter.column * cw, letter.y * ch, cw, ch, dim = false, target = letter.id == state.targetId)
         }
         // "+points" effects.
         state.effects.forEach { e ->
             val alpha = (1f - e.age / 0.9f).coerceIn(0f, 1f)
-            val layout = measurer.measure(e.text, TextStyle(color = HahuColors.Green.copy(alpha = alpha), fontSize = (cell * 0.4f).toSp(), fontWeight = FontWeight.Bold))
-            drawText(layout, topLeft = Offset((e.column + 0.5f) * cell - layout.size.width / 2f, (e.y - e.age * 1.5f) * cell))
+            val layout = measurer.measure(e.text, TextStyle(color = HahuColors.Green.copy(alpha = alpha), fontSize = (cell * 0.45f).toSp(), fontWeight = FontWeight.Bold))
+            drawText(layout, topLeft = Offset((e.column + 0.5f) * cw - layout.size.width / 2f, (e.y - e.age * 1.5f) * ch))
         }
     }
 }
@@ -189,29 +205,33 @@ private fun DrawScope.drawLetter(
     order: Int,
     x: Float,
     y: Float,
-    cell: Float,
+    cw: Float,
+    ch: Float,
     dim: Boolean,
     target: Boolean,
 ) {
+    val cell = minOf(cw, ch)
     val colour = HahuColors.order(order)
-    val inset = cell * 0.06f
+    val inset = cell * 0.05f
     val topLeft = Offset(x + inset, y + inset)
-    val box = Size(cell - 2 * inset, cell - 2 * inset)
+    val box = Size(cw - 2 * inset, ch - 2 * inset)
     val radius = CornerRadius(cell * 0.2f)
     drawRoundRect(colour.copy(alpha = if (dim) 0.12f else 0.25f), topLeft, box, radius)
     drawRoundRect(
         if (target) HahuColors.Yellow else colour.copy(alpha = if (dim) 0.35f else 0.8f),
         topLeft, box, radius, style = Stroke(width = if (target) cell * 0.07f else cell * 0.03f),
     )
+    // Big, bold glyphs: recognising the letter is the point of the game.
     val layout = measurer.measure(
         glyph,
         TextStyle(
             color = if (dim) HahuColors.TextDim else HahuColors.Text,
             fontFamily = EthiopicFont,
-            fontSize = (cell * 0.55f).toSp(),
+            fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold,
+            fontSize = (cell * 0.7f).toSp(),
         ),
     )
-    drawText(layout, topLeft = Offset(x + (cell - layout.size.width) / 2f, y + (cell - layout.size.height) / 2f))
+    drawText(layout, topLeft = Offset(x + (cw - layout.size.width) / 2f, y + (ch - layout.size.height) / 2f))
 }
 
 @Composable
@@ -253,13 +273,13 @@ private fun FieldOverlay(state: GameUiState, vm: GameViewModel) {
 
 @Composable
 private fun Stats(state: GameUiState, compact: Boolean) {
-    Panel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Panel(Modifier.fillMaxWidth(), padding = if (compact) 6.dp else 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                Stat("SCORE", state.score.toString(), big = true)
-                Stat("LEVEL", state.level.toString())
-                Stat("STREAK", state.combo.toString())
-                Stat("BEST", state.best.toString())
+                Stat("SCORE", state.score.toString(), big = true, compact = compact)
+                Stat("LEVEL", state.level.toString(), compact = compact)
+                Stat("STREAK", state.combo.toString(), compact = compact)
+                Stat("BEST", state.best.toString(), compact = compact)
                 if (!compact) Stat("CLEARED", state.cleared.toString())
             }
             val fraction = (state.highestPile.toFloat() / state.pileLimit).coerceIn(0f, 1f)
@@ -273,26 +293,26 @@ private fun Stats(state: GameUiState, compact: Boolean) {
 }
 
 @Composable
-private fun Stat(label: String, value: String, big: Boolean = false) {
+private fun Stat(label: String, value: String, big: Boolean = false, compact: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = if (big) 26.sp else 18.sp, fontWeight = FontWeight.Bold, color = if (big) HahuColors.Yellow else HahuColors.Text)
-        Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontSize = if (compact) (if (big) 20.sp else 15.sp) else if (big) 26.sp else 18.sp, fontWeight = FontWeight.Bold, color = if (big) HahuColors.Yellow else HahuColors.Text)
+        Text(label, fontSize = if (compact) 9.sp else 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ControlPanel(state: GameUiState, vm: GameViewModel) {
-    Panel(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun ControlPanel(state: GameUiState, vm: GameViewModel, compact: Boolean) {
+    Panel(Modifier.fillMaxWidth(), padding = if (compact) 8.dp else 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp)) {
             when (state.phase) {
                 GameEngine.Phase.RUNNING, GameEngine.Phase.PAUSED -> {
-                    AnswerPanel(state, vm)
+                    AnswerPanel(state, vm, compact)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = vm::togglePause, Modifier.weight(1f)) {
+                        OutlinedButton(onClick = vm::togglePause, Modifier.weight(1f).heightIn(min = 40.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                             Text(if (state.phase == GameEngine.Phase.PAUSED) "Resume" else "Pause")
                         }
-                        OutlinedButton(onClick = vm::hear, Modifier.weight(1f), enabled = state.running) { Text("\uD83D\uDD0A Hear it") }
+                        OutlinedButton(onClick = vm::hear, Modifier.weight(1f).heightIn(min = 40.dp), enabled = state.running, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) { Text("\uD83D\uDD0A Hear it") }
                     }
                 }
                 else -> {
@@ -319,8 +339,8 @@ private fun ControlPanel(state: GameUiState, vm: GameViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AnswerPanel(state: GameUiState, vm: GameViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun AnswerPanel(state: GameUiState, vm: GameViewModel, compact: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = state.mode == AnswerMode.CHOICES, onClick = { vm.selectMode(AnswerMode.CHOICES) }, label = { Text("Choices") })
             FilterChip(selected = state.mode == AnswerMode.TYPING, onClick = { vm.selectMode(AnswerMode.TYPING) }, label = { Text("Type it") })
@@ -328,17 +348,19 @@ private fun AnswerPanel(state: GameUiState, vm: GameViewModel) {
         when (state.mode) {
             AnswerMode.CHOICES -> {
                 val enabled = state.running
-                // Two rows of two big buttons: easy to hit with a thumb on any screen.
-                state.choices.chunked(2).forEach { pair ->
+                // Compact (portrait): one row of four buttons so the field keeps the height.
+                // Otherwise two rows of two big buttons.
+                state.choices.chunked(if (compact) 4 else 2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { choice ->
                             FilledTonalButton(
                                 onClick = { vm.answerChoice(choice.key) },
                                 enabled = enabled,
-                                modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = if (compact) 48.dp else 56.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                             ) { Text(choice.label, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
                         }
-                        if (pair.size == 1) Box(Modifier.weight(1f))
+                        repeat((if (compact) 4 else 2) - pair.size) { Box(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -349,6 +371,7 @@ private fun AnswerPanel(state: GameUiState, vm: GameViewModel) {
             feedback?.text ?: " ",
             color = if (feedback?.correct == true) HahuColors.Green else HahuColors.Red,
             fontWeight = FontWeight.SemiBold,
+            fontSize = if (compact) 13.sp else 16.sp,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = feedback?.text ?: "" },
             textAlign = TextAlign.Center,
         )
